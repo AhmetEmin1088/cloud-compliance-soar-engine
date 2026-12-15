@@ -1,0 +1,21 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Terraform state, plans & local vars (NEVER commit)
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+tfplan.json
+.terraform.lock.hcl
+
+# Build & local test outputs
+build/
+out/
+
+# OS / Editor
+.DS_Store
+.vscode/
