@@ -1,0 +1,85 @@
+{
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "aws_security_group.insecure_pr_sg",
+      "type": "aws_security_group",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "ingress": [
+            {
+              "protocol": "tcp",
+              "from_port": 22,
+              "to_port": 22,
+              "cidr_blocks": ["0.0.0.0/0"],
+              "ipv6_cidr_blocks": null
+            },
+            {
+              "protocol": "tcp",
+              "from_port": 3389,
+              "to_port": 3389,
+              "cidr_blocks": ["0.0.0.0/0"],
+              "ipv6_cidr_blocks": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket.insecure_pr_bucket",
+      "type": "aws_s3_bucket",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "bucket": "insecure-pr-demo-bucket"
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket_public_access_block.insecure_pr_pab",
+      "type": "aws_s3_bucket_public_access_block",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "block_public_acls": false,
+          "block_public_policy": true,
+          "ignore_public_acls": false,
+          "restrict_public_buckets": true
+        }
+      }
+    },
+    {
+      "address": "aws_kms_key.insecure_pr_kms",
+      "type": "aws_kms_key",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "enable_key_rotation": false
+        }
+      }
+    },
+    {
+      "address": "aws_cloudtrail.insecure_pr_trail",
+      "type": "aws_cloudtrail",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "is_multi_region_trail": false,
+          "enable_log_file_validation": false,
+          "kms_key_id": null
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role_policy.insecure_pr_iam",
+      "type": "aws_iam_role_policy",
+      "change": {
+        "actions": ["create"],
+        "after": {
+          "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}"
+        }
+      }
+    }
+  ]
+}
