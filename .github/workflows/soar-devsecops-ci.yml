@@ -1,0 +1,103 @@
+name: Cloud Compliance & SOAR DevSecOps CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Strip all default GITHUB_TOKEN permissions; grant minimal read-only scopes per job
+permissions: {}
+
+jobs:
+  iac-security-scan:
+    name: Terraform Validate & Trivy IaC Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.2"
+
+      - name: Verify Terraform formatting
+        run: terraform fmt -check -recursive
+
+      - name: Validate Terraform configuration (offline)
+        working-directory: terraform
+        run: |
+          mkdir -p ../build
+          terraform init -backend=false
+          terraform validate
+
+      - name: Scan Terraform IaC for HIGH/CRITICAL misconfigurations (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: "config"
+          scan-ref: "./terraform"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "HIGH,CRITICAL"
+
+  opa-policy-as-code:
+    name: Shift-Left OPA / Conftest CIS Policy Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Conftest v0.71.1
+        run: |
+          curl -sSL "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin conftest
+          conftest --version
+
+      - name: Run 7 Native OPA/Rego Policy Unit Tests
+        run: conftest verify -p policies/
+
+      - name: Verify Shift-Left Gate Blocks Insecure PR Fixture (10 CIS Violations)
+        run: |
+          set +e
+          OUTPUT=$(conftest test tests/fixtures/insecure_tfplan.json -p policies/ 2>&1)
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [ "$STATUS" -eq 0 ]; then
+            echo "SECURITY FAILURE: Shift-Left OPA gate failed to reject insecure_tfplan.json!"
+            exit 1
+          fi
+          echo "$OUTPUT" | grep -q "10 failures"
+          echo "[PASS] Shift-Left OPA gate blocked insecure PR plan with all 10 CIS violations."
+
+  soar-unit-tests:
+    name: Automated SOAR Engine Unit Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run 8 Autonomous SOAR & Anti-Recursion Unit Tests
+        run: python3 -m unittest discover -s tests -p "test_unit_*.py" -v
