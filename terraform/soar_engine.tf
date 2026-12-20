@@ -9,6 +9,13 @@ resource "aws_cloudwatch_log_group" "remediator_logs" {
   retention_in_days = 7
 }
 
+# Encrypted Dead-Letter Queue for failed async SOAR invocations (prevents silent drift loss)
+resource "aws_sqs_queue" "soar_dlq" {
+  name                      = "${local.name_prefix}-soar-dlq"
+  message_retention_seconds = 1209600 # 14 days
+  kms_master_key_id         = aws_kms_key.compliance_key.arn
+}
+
 data "aws_iam_policy_document" "lambda_assume_role" {
   statement {
     effect  = "Allow"
@@ -49,7 +56,14 @@ data "aws_iam_policy_document" "remediator_policy" {
   }
 
   statement {
-    sid    = "UseComplianceCMKForLedgerOnly"
+    sid       = "SendFailedEventsToSOARDLQOnly"
+    effect    = "Allow"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.soar_dlq.arn]
+  }
+
+  statement {
+    sid    = "UseComplianceCMKForLedgerAndDLQOnly"
     effect = "Allow"
     actions = [
       "kms:Decrypt",
@@ -87,6 +101,10 @@ resource "aws_lambda_function" "remediator" {
   timeout          = 15
   memory_size      = 256
 
+  dead_letter_config {
+    target_arn = aws_sqs_queue.soar_dlq.arn
+  }
+
   environment {
     variables = {
       GOVERNED_SG_ID          = aws_security_group.governed_sg.id
@@ -96,7 +114,10 @@ resource "aws_lambda_function" "remediator" {
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.remediator_logs]
+  depends_on = [
+    aws_cloudwatch_log_group.remediator_logs,
+    aws_iam_role_policy.remediator_least_privilege
+  ]
 }
 
 # --- EVENTBRIDGE RULE 1: Detect Security Group Ingress Drift (CIS 5.2 / 5.3) ---
@@ -114,7 +135,6 @@ resource "aws_cloudwatch_event_rule" "sg_ingress_drift" {
       requestParameters = {
         groupId = [aws_security_group.governed_sg.id]
       }
-      # Anti-recursion: ignore API calls made by the SOAR Lambda role itself
       userIdentity = {
         arn = [
           {
@@ -142,7 +162,48 @@ resource "aws_lambda_permission" "allow_eventbridge_sg" {
   source_arn    = aws_cloudwatch_event_rule.sg_ingress_drift.arn
 }
 
-# --- EVENTBRIDGE RULE 2: Detect S3 Public Access Block Drift (CIS 2.1.4) ---
+# --- EVENTBRIDGE RULE 2: Detect ModifySecurityGroupRules Bypass (CIS 5.2 / 5.3) ---
+# Does not filter nested requestParameters in EventBridge because CloudTrail casings vary;
+# Lambda enforces strict GOVERNED_SG_ID scoping before taking any action.
+
+resource "aws_cloudwatch_event_rule" "sg_modify_drift" {
+  name        = "${local.name_prefix}-sg-modify-drift"
+  description = "Detects ModifySecurityGroupRules bypass attempts (e.g., private rule widened to 0.0.0.0/0)"
+
+  event_pattern = jsonencode({
+    source      = ["aws.ec2"]
+    detail-type = ["AWS API Call via CloudTrail"]
+    detail = {
+      eventSource = ["ec2.amazonaws.com"]
+      eventName   = ["ModifySecurityGroupRules"]
+      userIdentity = {
+        arn = [
+          {
+            "anything-but" = {
+              prefix = "arn:aws:sts::${local.account_id}:assumed-role/${aws_iam_role.remediator_role.name}/"
+            }
+          }
+        ]
+      }
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "sg_modify_drift_to_lambda" {
+  rule      = aws_cloudwatch_event_rule.sg_modify_drift.name
+  target_id = "soar-remediator-sg-modify"
+  arn       = aws_lambda_function.remediator.arn
+}
+
+resource "aws_lambda_permission" "allow_eventbridge_sg_modify" {
+  statement_id  = "AllowExecutionFromEventBridgeSGModifyDrift"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.remediator.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.sg_modify_drift.arn
+}
+
+# --- EVENTBRIDGE RULE 3: Detect S3 Public Access Block Drift (CIS 2.1.4) ---
 
 resource "aws_cloudwatch_event_rule" "s3_public_access_drift" {
   name        = "${local.name_prefix}-s3-drift"
@@ -160,7 +221,6 @@ resource "aws_cloudwatch_event_rule" "s3_public_access_drift" {
       requestParameters = {
         bucketName = [aws_s3_bucket.governed_app_bucket.id]
       }
-      # Anti-recursion: ignore S3 remediation calls made by the SOAR Lambda role itself
       userIdentity = {
         arn = [
           {

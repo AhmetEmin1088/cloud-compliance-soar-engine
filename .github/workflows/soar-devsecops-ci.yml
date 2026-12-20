@@ -99,5 +99,5 @@ jobs:
       - name: Install minimal dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 8 Autonomous SOAR & Anti-Recursion Unit Tests
+      - name: Run 12 Autonomous SOAR, Bypass-Defense & Idempotency Unit Tests
         run: python3 -m unittest discover -s tests -p "test_unit_*.py" -v

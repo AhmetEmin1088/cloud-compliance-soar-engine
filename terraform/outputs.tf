@@ -22,3 +22,8 @@ output "cloudtrail_name" {
   description = "Multi-region KMS-encrypted CloudTrail trail name"
   value       = aws_cloudtrail.governance_trail.name
 }
+
+output "soar_dlq_url" {
+  description = "KMS-encrypted SQS Dead-Letter Queue URL for failed async SOAR invocations"
+  value       = aws_sqs_queue.soar_dlq.url
+}

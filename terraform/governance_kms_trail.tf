@@ -194,4 +194,8 @@ resource "aws_dynamodb_table" "compliance_ledger" {
     enabled     = true
     kms_key_arn = aws_kms_key.compliance_key.arn
   }
+
+  point_in_time_recovery {
+    enabled = true
+  }
 }
